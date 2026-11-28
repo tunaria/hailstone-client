@@ -8,6 +8,13 @@
 #   CMAKE_ARGS  extra configure options, split at whitespace (an option cannot hold a space)
 #   MSVC_DIR    msvc-wine's install (default ~/opt/msvc when it has bin/x64/cl, else .docker/msvc); with no install
 #               there, windows-x64 downloads one only when MSVC_ACCEPT_LICENSE=1
+# Triune additions (not upstream):
+#   BUILD_TAG   a server's own build: its build folders are build-<platform>-<tag> and its installs
+#               dist/<tag>/<platform>/hailstone, apart from every other server's; CMAKE_ARGS holds its settings
+#   PLUGIN_DIR, PLUGIN_NAME   a server plugin built in: the clone at PLUGIN_DIR is copied to plugins/<PLUGIN_NAME>
+#               (ignored by git, built by the client's CMakeLists.txt when the folder is there) and its built
+#               folder is copied into the install, which has no install rule for plugins
+#   Docker Compose v1 (docker-compose) is used when v2 (docker compose) is not installed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage="usage: tools/docker/build.sh linux-x64|linux-arm64|windows-x64|all [--no-test]"
@@ -29,19 +36,41 @@ fi
 export SRC_DIR GIT_COMMON_DIR CPUS JOBS HOST_UID HOST_GID MSVC_DIR
 if [ "$HOST_UID" = 0 ]; then echo "warning: the checkout belongs to root, so the browser tests will fail (Chromium refuses root)"; fi
 mkdir -p .docker/ccache/linux-x64 .docker/ccache/linux-arm64 .docker/wine-home dist
+tag=${BUILD_TAG:+-$BUILD_TAG}
+out=dist${BUILD_TAG:+/$BUILD_TAG}
+mkdir -p "$out"
+if [ -n "${PLUGIN_NAME:-}" ]; then
+    case $PLUGIN_NAME in *[!A-Za-z0-9_-]*) echo "PLUGIN_NAME may only hold letters, digits, - and _"; exit 1 ;; esac
+    [ -f "${PLUGIN_DIR:-}/CMakeLists.txt" ] || { echo "PLUGIN_DIR (${PLUGIN_DIR:-unset}) has no CMakeLists.txt"; exit 1; }
+    # A copy, not a link: the containers only see this checkout. .git stays behind.
+    rm -rf "plugins/$PLUGIN_NAME"
+    mkdir -p "plugins/$PLUGIN_NAME"
+    (cd "$PLUGIN_DIR" && tar --exclude=.git --exclude=build -cf - .) | tar -xf - -C "plugins/$PLUGIN_NAME"
+    echo "plugin $PLUGIN_NAME copied from $PLUGIN_DIR ($(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || echo 'no git'))"
+fi
 # Started by root, the folders it just made are still root's: hand them to the containers' user (Wine refuses a home
 # folder it does not own).
-if [ "$(id -u)" = 0 ]; then chown "$HOST_UID:$HOST_GID" .docker .docker/ccache .docker/ccache/* .docker/wine-home dist; fi
+if [ "$(id -u)" = 0 ]; then
+    chown "$HOST_UID:$HOST_GID" .docker .docker/ccache .docker/ccache/* .docker/wine-home dist "$out"
+    if [ -n "${PLUGIN_NAME:-}" ]; then chown -R "$HOST_UID:$HOST_GID" plugins; fi
+fi
 # Whitespace-split on purpose; ${cmake_args[@]+...} below keeps an empty array from tripping set -u in old bash.
 read -ra cmake_args <<< "${CMAKE_ARGS:-}"
 
-dc() { docker compose "$@"; }
-docker compose version >/dev/null 2>&1 || { echo "needs Docker Compose v2 (docker compose)"; exit 1; }
+if docker compose version >/dev/null 2>&1; then dc() { docker compose "$@"; }
+elif docker-compose version >/dev/null 2>&1; then dc() { docker-compose "$@"; }; export DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
+else echo "needs Docker Compose (docker compose, or docker-compose)"; exit 1; fi
 
 install_tree() { # <platform> <service>
-    rm -rf "dist/$1"
-    dc run --rm --no-deps "$2" cmake --install "build-$1" --prefix "dist/$1/hailstone"
-    echo "installed dist/$1/hailstone"
+    rm -rf "$out/$1"
+    dc run --rm --no-deps "$2" cmake --install "build-$1$tag" --prefix "$out/$1/hailstone"
+    if [ -n "${PLUGIN_NAME:-}" ]; then
+        [ -d "build-$1$tag/hailstone/plugins/$PLUGIN_NAME" ] || { echo "plugin $PLUGIN_NAME was not built for $1"; exit 1; }
+        mkdir -p "$out/$1/hailstone/plugins"
+        cp -a "build-$1$tag/hailstone/plugins/$PLUGIN_NAME" "$out/$1/hailstone/plugins/"
+        echo "with plugin $PLUGIN_NAME"
+    fi
+    echo "installed $out/$1/hailstone"
 }
 
 linux() { # <platform>
@@ -52,8 +81,8 @@ linux() { # <platform>
         exit 1
     fi
     dc build "$1"
-    dc run --rm --no-deps "$1" tools/docker/linux_build.sh "build-$1" ${cmake_args[@]+"${cmake_args[@]}"}
-    if [ $test = 1 ]; then dc run --rm --no-deps -e EQ_GAME_DIR= "$1-test" "build-$1/hailstone_tests"; fi
+    dc run --rm --no-deps "$1" tools/docker/linux_build.sh "build-$1$tag" ${cmake_args[@]+"${cmake_args[@]}"}
+    if [ $test = 1 ]; then dc run --rm --no-deps -e EQ_GAME_DIR= "$1-test" "build-$1$tag/hailstone_tests"; fi
     install_tree "$1" "$1"
 }
 
@@ -69,11 +98,11 @@ windows() {
         mkdir -p "$MSVC_DIR"
         dc --profile setup run --rm --no-deps msvc-setup
     fi
-    dc run --rm --no-deps windows-x64 tools/docker/msvc_build.sh . build-windows-x64 ${cmake_args[@]+"${cmake_args[@]}"}
+    dc run --rm --no-deps windows-x64 tools/docker/msvc_build.sh . "build-windows-x64$tag" ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then
         # Microsoft's runtime DLLs next to the tests: Wine's own msvcp140_atomic_wait lacks __std_calloc_crt and the
         # run crashes.
-        cp -f "$MSVC_DIR"/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/*.dll build-windows-x64/
+        cp -f "$MSVC_DIR"/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/*.dll "build-windows-x64$tag/"
         # Left out here because they fail only under Wine; this script does not run them, so run them on Windows by
         # hand (docs/ci.md "Builds in containers"): the browser tests (Chromium does not run under Wine), "cancelled
         # ends a transfer stalled..." (Wine's WinHTTP never ends the call), allow_url (Wine's WinHTTP reports another
@@ -81,12 +110,12 @@ windows() {
         # Windows' icu.dll).
         dc run --rm --no-deps -e EQ_GAME_DIR= \
             -e WINEDLLOVERRIDES="msvcp140,msvcp140_1,msvcp140_2,msvcp140_atomic_wait,msvcp140_codecvt_ids,vcruntime140,vcruntime140_1,concrt140=n,b" \
-            windows-x64 wine build-windows-x64/hailstone_tests.exe '-sfe=*browser_host_test*' \
+            windows-x64 wine "build-windows-x64$tag/hailstone_tests.exe" '-sfe=*browser_host_test*' \
             '-tce=*stalled?waiting?for?the?answer*,*allow_url?refuses?an?empty*,File?time:*,Story?window:?a?page?s?href*'
     fi
     install_tree windows-x64 windows-x64
     # The default Windows install also writes zlib's bin/, include/ and lib/ (docs/updater.md "Making a release").
-    rm -rf dist/windows-x64/hailstone/bin dist/windows-x64/hailstone/include dist/windows-x64/hailstone/lib
+    rm -rf "$out/windows-x64/hailstone/bin" "$out/windows-x64/hailstone/include" "$out/windows-x64/hailstone/lib"
 }
 
 case $what in

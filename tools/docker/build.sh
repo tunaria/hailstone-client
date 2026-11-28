@@ -14,6 +14,7 @@
 #   PLUGIN_DIR, PLUGIN_NAME   a server plugin built in: the clone at PLUGIN_DIR is copied to plugins/<PLUGIN_NAME>
 #               (ignored by git, built by the client's CMakeLists.txt when the folder is there) and its built
 #               folder is copied into the install, which has no install rule for plugins
+#               PLUGIN_COPIED=1 skips the copy (set for the second platform when two are built at once)
 #   Docker Compose v1 (docker-compose) is used when v2 (docker compose) is not installed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -39,7 +40,9 @@ mkdir -p .docker/ccache/linux-x64 .docker/ccache/linux-arm64 .docker/wine-home d
 tag=${BUILD_TAG:+-$BUILD_TAG}
 out=dist${BUILD_TAG:+/$BUILD_TAG}
 mkdir -p "$out"
-if [ -n "${PLUGIN_NAME:-}" ]; then
+# PLUGIN_COPIED=1: another build.sh running beside this one already made the copy (two platforms built at the
+# same time must not replace the folder under each other).
+if [ -n "${PLUGIN_NAME:-}" ] && [ "${PLUGIN_COPIED:-}" != 1 ]; then
     case $PLUGIN_NAME in *[!A-Za-z0-9_-]*) echo "PLUGIN_NAME may only hold letters, digits, - and _"; exit 1 ;; esac
     [ -f "${PLUGIN_DIR:-}/CMakeLists.txt" ] || { echo "PLUGIN_DIR (${PLUGIN_DIR:-unset}) has no CMakeLists.txt"; exit 1; }
     # A copy, not a link: the containers only see this checkout. .git stays behind.

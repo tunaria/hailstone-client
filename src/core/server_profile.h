@@ -114,6 +114,8 @@ std::optional<ServerProfile> profile_from_eqhost(std::string_view text);
 // The same from a file, of which at most kMaxEqhostBytes are read; nullopt when it cannot be read.
 inline constexpr std::size_t kMaxEqhostBytes = 64 * 1024;
 std::optional<ServerProfile> profile_from_eqhost_file(const std::filesystem::path& path);
+// True for the login addresses the stock RoF2 client's eqhost.txt names (login.eqemulator.net and .org, any case).
+bool is_stock_login_host(std::string_view host);
 // Takes the whole servers/<id>/ folder, with its assets, maps and characters' files, out of the list: it is renamed
 // to servers/.deleted/<id>-<date>-<time>/ in one step, so it can be brought back by hand and a file held open never
 // leaves half a profile. False when it fails (nothing changed then).

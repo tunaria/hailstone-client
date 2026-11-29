@@ -367,6 +367,13 @@ std::optional<ServerProfile> profile_from_eqhost(std::string_view text) {
     return std::nullopt;
 }
 
+bool is_stock_login_host(std::string_view host) {
+    std::string h(host);
+    for (auto& ch : h) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    while (!h.empty() && h.back() == '.') h.pop_back();
+    return h == "login.eqemulator.net" || h == "login.eqemulator.org";
+}
+
 std::optional<ServerProfile> profile_from_eqhost_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;

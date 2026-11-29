@@ -1361,6 +1361,26 @@ bool load_login_settings(LoginView& view, Config& config, const std::filesystem:
             view.profiles = list_profiles(servers);
         }
     }
+    // Triune addition: a saved server still on the stock RoF2 client's login address (login.eqemulator.net/.org)
+    // follows the asset folder's eqhost.txt when that names another server. Hailstone started once before a
+    // server's patch replaced the stock eqhost.txt saved the stock address, and the one-time import below never
+    // looks again. Only the address changes; the server's name follows it when it was the address.
+    if (!eqhost.empty()) {
+        if (auto e = profile_from_eqhost_file(eqhost); e && !is_stock_login_host(e->host)) {
+            bool moved = false;
+            for (auto& p : view.profiles) {
+                if (!is_stock_login_host(p.host)) continue;
+                if (p.name == p.host) p.name = e->host;
+                p.host = e->host;
+                p.port = e->port;
+                if (save_profile(p, servers)) moved = true;
+            }
+            if (moved) {
+                changed = true;
+                view.profiles = list_profiles(servers);
+            }
+        }
+    }
     // The asset folder's eqhost.txt gives a fresh install its first server, once: login.eqhost_imported (in
     // hailstone.ini, never the game folder) records that it was imported, or that the player already had servers
     // when one was there, so deleting every server later does not bring it back.

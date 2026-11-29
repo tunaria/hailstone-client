@@ -426,6 +426,60 @@ TEST_CASE("Login profiles: a fresh install starts on the server its eqhost.txt n
     CHECK(none.profiles.empty());
 }
 
+TEST_CASE("Login profiles: a saved server on the stock RoF2 login address follows eqhost.txt") {
+    using namespace hailstone;
+    CHECK(is_stock_login_host("login.eqemulator.net"));
+    CHECK(is_stock_login_host("LOGIN.EQEmulator.ORG."));
+    CHECK_FALSE(is_stock_login_host("eq-emulator.com"));
+    CHECK_FALSE(is_stock_login_host("login.eqemulator.net.example.com"));
+
+    TempServers servers;
+    const std::filesystem::path eqhost = servers.path / "eqhost.txt";
+    std::ofstream(eqhost) << "[LoginServer]\nHost=eq-emulator.com:5999\n";
+    // Hailstone was started before the server's patch: its saved server is the stock one.
+    ServerProfile stock;
+    stock.host = "login.eqemulator.net";
+    stock.port = 5998;
+    stock.name = stock.host;
+    stock.username = "player";
+    stock.id = make_profile_id(stock.name, servers.path);
+    REQUIRE(save_profile(stock, servers.path));
+    ServerProfile other;
+    other.host = "mine.example.org";
+    other.name = "Mine";
+    other.id = make_profile_id(other.name, servers.path);
+    REQUIRE(save_profile(other, servers.path));
+    Config cfg;
+    cfg.set_bool("login.eqhost_imported", true);       // the one-time import already happened
+    ui::LoginView view;
+    CHECK(ui::load_login_settings(view, cfg, servers.path, eqhost));
+    REQUIRE(view.profiles.size() == 2);
+    const ServerProfile* moved = find_profile(view.profiles, stock.id);
+    REQUIRE(moved);
+    CHECK(moved->host == "eq-emulator.com");
+    CHECK(moved->port == 5999);
+    CHECK(moved->name == "eq-emulator.com");
+    CHECK(moved->username == "player");
+    const ServerProfile* kept = find_profile(view.profiles, other.id);
+    REQUIRE(kept);
+    CHECK(kept->host == "mine.example.org");
+    // Nothing more to do the next time.
+    ui::LoginView again;
+    CHECK_FALSE(ui::load_login_settings(again, cfg, servers.path, eqhost));
+
+    // An eqhost.txt that itself names the stock server changes nothing.
+    TempServers plain;
+    const std::filesystem::path stock_file = plain.path / "eqhost.txt";
+    std::ofstream(stock_file) << "[LoginServer]\nHost=login.eqemulator.net:5998\n";
+    stock.id = make_profile_id(stock.name, plain.path);
+    REQUIRE(save_profile(stock, plain.path));
+    Config cfg2;
+    cfg2.set_bool("login.eqhost_imported", true);
+    ui::LoginView same;
+    CHECK_FALSE(ui::load_login_settings(same, cfg2, plain.path, stock_file));
+    CHECK(same.profiles.at(0).host == "login.eqemulator.net");
+}
+
 TEST_CASE("Login profiles: each server keeps its own user interface") {
     using namespace hailstone;
     TempServers servers;

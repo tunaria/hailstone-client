@@ -18,3 +18,4 @@ __pycache__/
 /.docker/
 # luac -p writes this in the folder it runs in
 luac.out
+.compose-v1.yaml

@@ -83,7 +83,11 @@ fi
 read -ra cmake_args <<< "${CMAKE_ARGS:-}"
 
 if docker compose version >/dev/null 2>&1; then dc() { docker compose "$@"; }
-elif docker-compose version >/dev/null 2>&1; then dc() { docker-compose "$@"; }; export DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
+elif docker-compose version >/dev/null 2>&1; then
+    # Compose v1 refuses build.provenance (compose.yaml turns the attestation off; v1 never makes one): it reads a
+    # copy without those lines, beside compose.yaml so its relative paths stay the same.
+    grep -v '^[[:space:]]*provenance:' compose.yaml > .compose-v1.yaml
+    dc() { docker-compose -f .compose-v1.yaml "$@"; }; export DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
 else echo "needs Docker Compose (docker compose, or docker-compose)"; exit 1; fi
 
 # A service's image is built only when it is missing or its Dockerfiles changed since it was built (REBUILD_IMAGES=1

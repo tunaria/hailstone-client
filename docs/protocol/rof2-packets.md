@@ -2,7 +2,7 @@
 
 What `src/net/world_packets.*` and `src/net/zone_packets.*` encode and decode, and where each layout comes from.
 
-- The server is EQEmu. Opcodes are from stock EQEmu's `utils/patches/patch_RoF2.conf`, generated into `src/net/opcodes_rof2.inc` by `tools/gen_opcodes.py`.
+- The server is EQEmu. Opcodes are from stock EQEmu's `utils/patches/patch_RoF2.conf`, generated into `src/net/opcodes_rof2.inc` by `tools/gen_opcodes.py`. Its header records the sha256 of the conf it was made from and the hash of its own table; `tools/gen_opcodes.py --check [conf]` checks both.
 - "rof2.cpp" means `common/patches/rof2.cpp`, the server's RoF2 translator. Opcodes without an ENCODE/DECODE there are passed through, so the layout is the server's own struct in `common/eq_packet_structs.h`.
 - All values are little-endian. "cstr" is a NUL-terminated string, `char[n]` a NUL-padded fixed field.
 - Sizes in this file are payload sizes, without the 2-byte opcode.

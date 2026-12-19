@@ -15,7 +15,9 @@ into `tools/checks.sh`, not into the workflow alone.
     (`plugins/nms`, `HAILSTONE_NMS_*`), to build and test it beside the client.
   - The one exception, let through by file and exact line shape: the updater's table of files old releases shipped
     under `plugins/nms/` (`retired_release_files()` in `src/app/update_install.cpp`).
-- `layers`: two debts whose lists only shrink, and `tests/test_debt_checks.py`, the tests of both scripts.
+- `layers`: two debts whose lists only shrink, and `tests/test_debt_checks.py`, the tests of both scripts. Also
+  `tools/gen_opcodes.py --check` (tests: `tests/test_gen_opcodes.py`): the rows of `src/net/opcodes_rof2.inc` still
+  hash to the table hash its header records, so a hand edit fails.
   - `tools/check_layers.py`: no source under `src/` includes a header from a higher row of the layers
     (docs/plan.md "Architecture"). Comments do not count. The upward includes made before the check are listed in
     `tools/data/layer_exceptions.txt`, `<file> <header>` per line. An include not listed fails, and so does a listed

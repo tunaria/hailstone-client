@@ -29,6 +29,7 @@
 #include "platform/shared_library.h"
 #include "platform/websocket.h"
 
+#include "core/addon_ucs.h"
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
 #include "core/binary_measurement.h"
@@ -342,9 +343,12 @@ struct Loaded {
     // ABI 2, the server extension: the plugin's hook table (fields past its size stay null), what its setters set,
     // and its member of env.extensions.
     HailstoneHooks hooks{};
+    std::string replaces;
+    bool checking_replacement = false;
     bool active = true;
     bool world_ready = false;
     std::uint32_t flags = 0;
+    std::uint32_t addon_ucs_per_minute = 0;
     std::optional<HailstoneVitals> vitals;
     std::shared_ptr<NativeExtension> extension;
     int chain_id = 0;
@@ -524,6 +528,9 @@ public:
         const auto generation = l_->lifecycle_generation;
         const auto flags = run(h().nameplate_status, spawn_id, incarnation);
         return l_ && nameplates_allowed(*l_) && l_->lifecycle_generation == generation ? flags : 0;
+    }
+    std::uint32_t addon_ucs_per_minute(const net::GameConnection&) const override {
+        return active() && !l_->unload_pending && l_->can(kCapExtend) ? l_->addon_ucs_per_minute : 0;
     }
 
     std::optional<game::FollowProfile> follow_profile(const net::GameConnection&) const override {
@@ -1355,6 +1362,30 @@ int h_nameplate_spell_icon(void* h, std::uint32_t icon, HailstoneNameplateImage*
     return frame ? frame->spell_icon(icon, out) : 0;
 }
 
+// Resolve only after startup succeeds. The server may first identify itself during a packet callback.
+// Keep the claim on its owner so unloading it or taking away its permissions releases the name.
+constexpr auto kReplacementCaps = kCapRead | kCapExtend;
+
+void apply_replacement(Loaded& l) {
+    if (!l.can(kReplacementCaps) || !l.hooks.replaces_plugin || l.unload_pending ||
+        l.checking_replacement || !l.replaces.empty()) return;
+    l.checking_replacement = true;
+    auto name = guarded(l, "replaces_plugin", [&] {
+        const char* target = l.hooks.replaces_plugin();
+        return target ? std::string(target) : std::string{};
+    });
+    l.checking_replacement = false;
+    if (name.empty() || iequal(name, l.name) || l.unload_pending || !l.can(kReplacementCaps)) return;
+    auto& m = *l.host;
+    const Loaded* other = m.find(name);
+    if (other && (m.kept(other->hash) || m.env.policy->required_file(FileKind::Plugin, other->hash))) return;
+    l.replaces = std::move(name);
+    if (other) {
+        Busy keep(l);
+        m.self->unload(l.replaces);
+    }
+}
+
 void h_set_active(void* h, int active) {
     Loaded& l = Loaded::of(h);
     if (may_extend(l, "set_active")) {
@@ -1362,7 +1393,9 @@ void h_set_active(void* h, int active) {
             l.policy_generation = core::next_process_identity();
             l.lifecycle_generation = core::next_process_identity();
         }
+        const bool activating = !l.active && active != 0;
         l.active = active != 0;
+        if (activating) apply_replacement(l);
         if (!l.active) {
             l.world_ready = false;
             l.host->world_geometry.retire(l.owner);
@@ -1378,6 +1411,14 @@ void h_set_flag(void* h, std::uint32_t flag, int on) {
     if (!may_extend(l, "set_flag")) return;
     if (on) l.flags |= flag;
     else l.flags &= ~flag;
+}
+
+int h_set_addon_ucs_per_minute(void* h, std::uint32_t value) {
+    Loaded& l = Loaded::of(h);
+    if (!may_extend(l, "set_addon_ucs_per_minute") || !(caller_caps() & kCapExtend) || l.unload_pending ||
+        value > kMaxAddonUcsPerMinute) return 0;
+    l.addon_ucs_per_minute = value;
+    return 1;
 }
 
 void h_set_player_classes(void* h, std::uint32_t mask) {
@@ -4075,6 +4116,16 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     if (!m.env.policy) return refuse("plugins are off");
     std::uint32_t caps = m.env.policy->caps(FileKind::Plugin, hash, name);
     if (caps == 0) return refuse(std::format("{} may not load: {}", name, m.env.policy->refusal(FileKind::Plugin)));
+    // Check the canonical name on every path, including manual loads and policy retries.
+    if (!m.kept(hash) && !m.env.policy->required_file(FileKind::Plugin, hash)) {
+        for (const auto& owner : m.loaded) {
+            if (!owner->can(kReplacementCaps) || owner->unload_pending || !iequal(owner->replaces, name)) continue;
+            const std::string reason = name + " is replaced by " + owner->name + " on this server";
+            if (why) *why = reason;
+            if (asker == Asker::Player) m.say("[Plugin] " + reason);
+            return false;
+        }
+    }
     // The server's own library is native code with the player's rights: it loads only once the player allowed these
     // bytes for this server. Until then it waits for the answer (the game goes on); a refused one is asked about
     // again only when the player loads it. A script or plugin never puts the question up: it could, at will.
@@ -4319,6 +4370,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ucs_subscribe = main_only<h_ucs_subscribe>;
     p.table.ucs_send = main_only<h_ucs_send>;
     p.table.ucs_channel = main_only<h_ucs_channel>;
+    p.table.set_addon_ucs_per_minute = main_only<h_set_addon_ucs_per_minute>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).
@@ -4451,6 +4503,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
             return x && x->active();
         });
     }
+    apply_replacement(*lp);
     m.say(std::format("[Plugin] {} loaded ({})", name, caps_text(caps)), zone_policy, notice_subject(name));
     log::info("plugin {} loaded from {} (sha256 {}, caps {})", name, file->string(), to_hex(hash), caps_text(caps));
     if (m.env.loaded) m.env.loaded(name);
@@ -4533,6 +4586,7 @@ void NativePlugins::policy_changed(const std::vector<std::string>& autoload, boo
         }
         // No longer allowed to extend the client: its class names go, and it is out of the chain (a plugin that
         // gains it needs a reload).
+        if (!l->can(kReplacementCaps)) l->replaces.clear();
         if (!l->can(kCapExtend)) game::clear_class_name_overrides(l->class_names_owner);
         if (l->extension && !l->can(kCapExtend)) {
             l->extension->detach();

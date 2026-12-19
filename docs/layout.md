@@ -3,9 +3,15 @@
 Hailstone keeps everything in one folder, the one that holds the binary. It is portable: copy the folder and the
 settings, servers and characters' files go with it.
 
-The game install the player picks (RoF2 or a current one; the asset folder) is only read, never written. Its
-`eqclient.ini` and `defaults.ini` are defaults only: changes go to `hailstone.ini` or the character's files under
-`servers/`.
+The game install the player picks (RoF2 or a current one) is read-only. On the first start with an asset folder,
+Hailstone copies supported settings from the base folder's `eqclient.ini` into its own `hailstone.ini`.
+The shared keys use `initial.<section>.<key>`. The marker `initial.complete=1` is saved even if the file is absent.
+Changing the game folder, selecting a different server or creating a character never imports these settings again.
+
+A new profile also takes supported key bindings, audio, display and mouse preferences using the mappings below.
+An upgrade keeps existing bindings and preferences and captures the defaults older versions read on demand.
+The character's `options.ini`, `chat.ini` and display settings still take precedence. To import supported character
+settings from the game folder again, use [character settings import](#character-settings-import).
 
 ```
 hailstone/
@@ -661,6 +667,11 @@ Server settings). Find servers adds one from Hailstone's list of servers (docs/s
 - `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
   saved server keeps an account, the login screen opens on its first-start setup.
 - The folder id is made once from the name, so renaming keeps the folder.
+- **Add-on UCS** sets one [shared add-on send limit](plugins.md#add-on-channels) for this server profile.
+  In `server.ini` under `[Server]`, omit `addon_ucs_per_minute` to use the default of 3 sends per rolling
+  minute. A server extension can replace that default while active unless `addon_ucs_locked=1`.
+  Set `addon_ucs_per_minute` to 0 for Off or 1–1000 for a fixed limit. Any saved number, including 3,
+  takes priority. Invalid entries fix the limit at 3. This choice applies to all accounts on the profile.
 - The Assets row opens the server's `assets/` folder, where the player may add files beside the downloaded ones.
 
 ### Server files
@@ -879,7 +890,7 @@ files are in `servers/<profile>/characters/<world>/<name>/` (`core/character_fil
 The blocked buff lists in `hotbuttons.ini` are `[BlockedSpells]` `BlockedSpellID0..29` and `[BlockedPetSpells]`
 `BlockedPetSpellID0..29`, -1 for an empty slot, sent to the server at each zone-in.
 
-The asset folder's `defaults.ini`, `eqclient.ini` and `UI_<name>_<server>.ini` are read as defaults under these files
+The asset folder's `defaults.ini` and `UI_<name>_<server>.ini` are read as defaults under these files
 and never written; so are its `userdata/AddressBook.txt` and `userdata/IgnoreList.txt`, the books a character starts
 from when it has none.
 
@@ -984,8 +995,7 @@ Files in the older `servers/<profile>/characters/<name>/` are copied once, atomi
 `characters/<world>/<name>/` for the first world a character of that name enters while no `characters/*/<name>/`
 exists (`adopt_unsorted_character_files`); the older folder is left as it was.
 
-Chat filters and colours older builds wrote into the asset folder's `eqclient.ini` still apply until changed, since
-`chat.ini` is read over that file.
+Chat filters and colours are read from the character's `chat.ini` over the shared defaults saved at first start.
 
 ## Screenshots, the pipeline cache, crash and bug reports
 

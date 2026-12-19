@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/addon_ucs.h"
 #include "core/character_files.h"
 #include "core/process_serial.h"
 #include "core/server_profile.h"
@@ -3074,6 +3075,8 @@ public:
     // FollowPlayerAI's end: `eqstr` (12692 dead, 12693 too far) with the followed name, then TurnOffAutoFollow.
     void stop_follow_with(std::uint32_t eqstr);
     // The chat filters (eqclient.ini [Options] Channel00.., BadWord, Spam ...; game/chat_text.h).
+    bool server_filter() const { return server_filter_; }
+    void change_server_filter(bool enabled);
     const game::ChatFilters& chat_filters() const { return chat_filters_; }
     void set_chat_filter(int filter, std::int32_t value) { chat_filters_.set(filter, value); }
     // Hailstone extension (hailstone.ini combat.report_range): one distance from the player to the victim for
@@ -3129,7 +3132,8 @@ public:
     // is set the chat commands and socials send nothing.
     bool chat_blocked() const { return chat_blocked_; }
     bool chat_server_connected() const;
-    // Hailstone extension, active only on a server that opts in and while an add-on listens.
+    // A trusted login setting. Changing the cap never grants a fresh minute of sends.
+    void set_addon_ucs_settings(AddonUcsSettings settings) { addon_ucs_settings_ = settings; }
     std::string_view ucs_status(std::string_view channel = {}, bool joined_only = false) const;
     std::string_view ucs_send(std::string_view topic, std::string_view payload,
                               std::string_view channel = {}, bool joined_only = false); // empty on success
@@ -4604,15 +4608,24 @@ private:
         std::int64_t autojoin_deadline = 0;
         std::int64_t next_join = 0;
         bool quiet_summary = false;
-        // Stock UCS counts named and numbered sends together. Keep one of its four base
-        // attempts per minute for the player, who is never throttled by this client rule.
-        std::array<std::int64_t, 3> send_slots{};
-        void note_send(std::int64_t now) {
-            *std::min_element(send_slots.begin(), send_slots.end()) = now + 60000;
-        }
         std::int64_t receive_window = 0;
         int received = 0;
     } addon_ucs_;
+    AddonUcsSettings addon_ucs_settings_;
+    // Keep named and numbered sends together across UCS reconnects. Only add-ons
+    // are throttled. At limit N, the Nth newest send must be at least a minute old.
+    struct AddonUcsSends {
+        std::array<std::int64_t, kMaxAddonUcsPerMinute> expiries{};
+        std::size_t next = 0;
+        bool limited(std::int64_t now, int limit) const {
+            const auto slot = (next + expiries.size() - static_cast<std::size_t>(limit)) % expiries.size();
+            return expiries[slot] > now;
+        }
+        void note_send(std::int64_t now) {
+            expiries[next] = now + 60000;
+            next = (next + 1) % expiries.size();
+        }
+    } addon_ucs_sends_;
     std::string chat_copy_requested_;
     std::string chat_copy_recipient_;
     std::string afk_message_;
@@ -4623,6 +4636,7 @@ private:
     bool announce_ = false; // eqclient.ini [Defaults] Announce (Cmd_announce; not kept here)
     std::optional<std::string> window_toggle_;
     bool death_tip_pending_ = false;
+    bool server_filter_ = false;
     game::ChatFilters chat_filters_;
     float combat_report_range_ = 0.0f; // 0: RoF2's ranges
     game::ClientOptions client_options_;

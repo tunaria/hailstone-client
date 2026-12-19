@@ -558,6 +558,8 @@ TEST_CASE("Login profiles: a saved server on the stock RoF2 login address follow
     ui::LoginView same;
     CHECK_FALSE(ui::load_login_settings(same, cfg2, plain.path, stock_file));
     CHECK(same.profiles.at(0).host == "login.eqemulator.net");
+}
+
 TEST_CASE("Login profiles: add-on UCS limits follow the selected server, including launcher logins") {
     using namespace hailstone;
     test::ScratchDir servers("login_ucs_limit");
